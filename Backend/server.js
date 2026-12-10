@@ -1,22 +1,10 @@
 require('dotenv').config();
 const express = require('express');
-const nodemailer = require('nodemailer');
 const app = require('./src/app');
 
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
-
-const transporter = nodemailer.createTransport({
-  host: 'smtp.gmail.com',
-  port: 587,
-  secure: false, // STARTTLS en puerto 587
-  auth: {
-    user: process.env.GMAIL_USER,
-    pass: process.env.GMAIL_APP_PASSWORD,
-  },
-  connectionTimeout: 10000, // 10 segundos máximo al conectar
-});
 
 app.post('/api/contact', async (req, res) => {
   const { name, email, message } = req.body || {};
@@ -26,13 +14,27 @@ app.post('/api/contact', async (req, res) => {
   }
 
   try {
-    await transporter.sendMail({
-      from: `"Mar Presupuestario" <${process.env.GMAIL_USER}>`,
-      to: process.env.GMAIL_USER,
-      replyTo: email,
-      subject: `Nuevo mensaje de contacto — ${name}`,
-      text: `Nombre: ${name}\nCorreo: ${email}\n\nMensaje:\n${message}`,
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: 'Mar Presupuestario <onboarding@resend.dev>',
+        to: [process.env.GMAIL_USER],
+        reply_to: email,
+        subject: `Nuevo mensaje de contacto — ${name}`,
+        text: `Nombre: ${name}\nCorreo: ${email}\n\nMensaje:\n${message}`,
+      }),
     });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error('Error de Resend:', data);
+      return res.status(500).json({ ok: false, error: 'No se pudo enviar el correo.' });
+    }
 
     return res.json({ ok: true });
   } catch (error) {
