@@ -1,4 +1,4 @@
-const API_BASE_URL = 'http://localhost:3000';
+const API_BASE_URL = 'https://marpresupuestario-api.onrender.com';
 const TOKEN_KEY = 'presupuestario_token';
 const USER_KEY = 'presupuestario_user';
 
