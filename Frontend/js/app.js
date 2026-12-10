@@ -720,7 +720,7 @@ contactForm?.addEventListener('submit', async (e) => {
   };
 
   try {
-    const res = await fetch('https://marpresupuestario-api.onrender.com/api/contacto', {
+    const res = await fetch('https://marpresupuestario-api.onrender.com/api/contact', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
