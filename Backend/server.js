@@ -8,11 +8,14 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json());
 
 const transporter = nodemailer.createTransport({
-  service: 'gmail',
+  host: 'smtp.gmail.com',
+  port: 587,
+  secure: false, // STARTTLS en puerto 587
   auth: {
     user: process.env.GMAIL_USER,
     pass: process.env.GMAIL_APP_PASSWORD,
   },
+  connectionTimeout: 10000, // 10 segundos máximo al conectar
 });
 
 app.post('/api/contact', async (req, res) => {
