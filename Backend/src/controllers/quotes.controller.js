@@ -1,5 +1,33 @@
 const pool = require('../config/db');
 
+const sendQuoteEmail = async ({ toEmail, clientName, quote, items, summary }) => {
+  const itemsText = items
+    .map(
+      (item) =>
+        `- ${item.description}: ${item.quantity} x $${Number(item.unit_price).toFixed(2)}`
+    )
+    .join('\n');
+
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: 'Mar Presupuestario <onboarding@resend.dev>',
+      to: [toEmail],
+      subject: `Presupuesto ${quote.quote_number} — ${quote.title}`,
+      text: `Hola ${clientName || ''},\n\nTe enviamos el detalle del presupuesto "${quote.title}" (${quote.quote_number}):\n\n${itemsText}\n\nSubtotal: $${summary.subtotal}\nDescuento: $${summary.discount}\nTotal: $${summary.total}\n\n${quote.notes ? `Notas:\n${quote.notes}` : ''}`,
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    console.error('Error de Resend al enviar presupuesto:', data);
+  }
+};
+
 const getAllQuotes = async (req, res) => {
   try {
     const query = `
@@ -70,9 +98,12 @@ const createQuote = async (req, res) => {
       });
     }
 
+    let clientEmail = null;
+    let clientName = null;
+
     if (hasClientId) {
       const clientCheck = await client.query(
-        'SELECT id, email FROM clients WHERE id = $1 AND user_id = $2',
+        'SELECT id, name, email FROM clients WHERE id = $1 AND user_id = $2',
         [client_id, req.userId]
       );
       if (clientCheck.rows.length === 0) {
@@ -81,9 +112,12 @@ const createQuote = async (req, res) => {
           error: 'El client_id indicado no existe o no pertenece a tu usuario',
         });
       }
+      clientEmail = clientCheck.rows[0].email;
+      clientName = clientCheck.rows[0].name;
+
       if (
         status !== 'draft' &&
-        (!clientCheck.rows[0].email || !String(clientCheck.rows[0].email).trim())
+        (!clientEmail || !String(clientEmail).trim())
       ) {
         await client.query('ROLLBACK');
         return res.status(400).json({
@@ -183,17 +217,32 @@ const createQuote = async (req, res) => {
     }
 
     const total = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+    const summary = {
+      subtotal: Number(subtotal.toFixed(2)),
+      discount: Number(discountAmount.toFixed(2)),
+      total,
+    };
 
     await client.query('COMMIT');
+
+    if (status !== 'draft' && clientEmail) {
+      try {
+        await sendQuoteEmail({
+          toEmail: String(clientEmail).trim(),
+          clientName,
+          quote: createdQuote,
+          items: insertedItems,
+          summary,
+        });
+      } catch (emailErr) {
+        console.error('Fallo inesperado enviando mail del presupuesto:', emailErr);
+      }
+    }
 
     res.status(201).json({
       quote: createdQuote,
       items: insertedItems,
-      summary: {
-        subtotal: Number(subtotal.toFixed(2)),
-        discount: Number(discountAmount.toFixed(2)),
-        total,
-      },
+      summary,
     });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -359,9 +408,12 @@ const updateQuote = async (req, res) => {
       });
     }
 
+    let clientEmail = null;
+    let clientName = null;
+
     if (updatedClientId) {
       const clientCheck = await pool.query(
-        'SELECT id, email FROM clients WHERE id = $1 AND user_id = $2',
+        'SELECT id, name, email FROM clients WHERE id = $1 AND user_id = $2',
         [updatedClientId, req.userId]
       );
       if (clientCheck.rows.length === 0) {
@@ -369,9 +421,12 @@ const updateQuote = async (req, res) => {
           error: 'El client_id indicado no existe o no pertenece a tu usuario',
         });
       }
+      clientEmail = clientCheck.rows[0].email;
+      clientName = clientCheck.rows[0].name;
+
       if (
         updatedStatus !== 'draft' &&
-        (!clientCheck.rows[0].email || !String(clientCheck.rows[0].email).trim())
+        (!clientEmail || !String(clientEmail).trim())
       ) {
         return res.status(400).json({
           error: 'El cliente seleccionado no tiene un email cargado para enviar el presupuesto',
@@ -422,8 +477,48 @@ const updateQuote = async (req, res) => {
       req.userId,
     ]);
 
+    const updatedQuote = updateResult.rows[0];
+
+    if (updatedStatus !== 'draft' && clientEmail) {
+      try {
+        const itemsResult = await pool.query(
+          'SELECT * FROM quote_items WHERE quote_id = $1 ORDER BY position ASC, id ASC',
+          [quoteId]
+        );
+        const items = itemsResult.rows;
+
+        const subtotal = items.reduce((acc, item) => {
+          return acc + Number(item.quantity) * Number(item.unit_price);
+        }, 0);
+
+        let discountAmount = 0;
+        if (updatedDiscountType === 'percent') {
+          discountAmount = subtotal * (updatedDiscountValue / 100);
+        } else {
+          discountAmount = updatedDiscountValue;
+        }
+
+        const total = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+        const summary = {
+          subtotal: Number(subtotal.toFixed(2)),
+          discount: Number(discountAmount.toFixed(2)),
+          total,
+        };
+
+        await sendQuoteEmail({
+          toEmail: String(clientEmail).trim(),
+          clientName,
+          quote: updatedQuote,
+          items,
+          summary,
+        });
+      } catch (emailErr) {
+        console.error('Fallo inesperado enviando mail del presupuesto:', emailErr);
+      }
+    }
+
     return res.json({
-      quote: updateResult.rows[0],
+      quote: updatedQuote,
     });
   } catch (err) {
     console.error('Error al actualizar presupuesto:', err);
