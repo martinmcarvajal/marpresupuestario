@@ -21,7 +21,7 @@ app.post('/api/contact', async (req, res) => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: 'Mar Presupuestario <onboarding@resend.dev>',
+        from: 'Mar Presupuestario <noreplay@marpresupuestario.com.ar>',
         to: [process.env.GMAIL_USER],
         reply_to: email,
         subject: `Nuevo mensaje de contacto — ${name}`,

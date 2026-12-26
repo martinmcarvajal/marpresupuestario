@@ -8,24 +8,38 @@ const sendQuoteEmail = async ({ toEmail, clientName, quote, items, summary }) =>
     )
     .join('\n');
 
+  const fromEmail =
+    process.env.RESEND_FROM_EMAIL || 'Mar Presupuestario <onboarding@resend.dev>';
+  const replyToEmail = process.env.RESEND_REPLY_TO || undefined;
+
+  const payload = {
+    from: fromEmail,
+    to: [toEmail],
+    subject: `Presupuesto ${quote.quote_number} — ${quote.title}`,
+    text: `Hola ${clientName || ''},\n\nTe enviamos el detalle del presupuesto "${quote.title}" (${quote.quote_number}):\n\n${itemsText}\n\nSubtotal: $${summary.subtotal}\nDescuento: $${summary.discount}\nTotal: $${summary.total}\n\n${quote.notes ? `Notas:\n${quote.notes}` : ''}`,
+  };
+
+  if (replyToEmail) {
+    payload.reply_to = replyToEmail;
+  }
+
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      from: 'Mar Presupuestario <onboarding@resend.dev>',
-      to: [toEmail],
-      subject: `Presupuesto ${quote.quote_number} — ${quote.title}`,
-      text: `Hola ${clientName || ''},\n\nTe enviamos el detalle del presupuesto "${quote.title}" (${quote.quote_number}):\n\n${itemsText}\n\nSubtotal: $${summary.subtotal}\nDescuento: $${summary.discount}\nTotal: $${summary.total}\n\n${quote.notes ? `Notas:\n${quote.notes}` : ''}`,
-    }),
+    body: JSON.stringify(payload),
   });
 
   const data = await response.json();
+
   if (!response.ok) {
     console.error('Error de Resend al enviar presupuesto:', data);
+    return { sent: false, error: data };
   }
+
+  return { sent: true, id: data.id };
 };
 
 const getAllQuotes = async (req, res) => {
@@ -225,9 +239,10 @@ const createQuote = async (req, res) => {
 
     await client.query('COMMIT');
 
+    let emailResult = null;
     if (status !== 'draft' && clientEmail) {
       try {
-        await sendQuoteEmail({
+        emailResult = await sendQuoteEmail({
           toEmail: String(clientEmail).trim(),
           clientName,
           quote: createdQuote,
@@ -236,6 +251,7 @@ const createQuote = async (req, res) => {
         });
       } catch (emailErr) {
         console.error('Fallo inesperado enviando mail del presupuesto:', emailErr);
+        emailResult = { sent: false, error: emailErr.message };
       }
     }
 
@@ -243,6 +259,7 @@ const createQuote = async (req, res) => {
       quote: createdQuote,
       items: insertedItems,
       summary,
+      email: emailResult,
     });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -479,6 +496,7 @@ const updateQuote = async (req, res) => {
 
     const updatedQuote = updateResult.rows[0];
 
+    let emailResult = null;
     if (updatedStatus !== 'draft' && clientEmail) {
       try {
         const itemsResult = await pool.query(
@@ -505,7 +523,7 @@ const updateQuote = async (req, res) => {
           total,
         };
 
-        await sendQuoteEmail({
+        emailResult = await sendQuoteEmail({
           toEmail: String(clientEmail).trim(),
           clientName,
           quote: updatedQuote,
@@ -514,11 +532,13 @@ const updateQuote = async (req, res) => {
         });
       } catch (emailErr) {
         console.error('Fallo inesperado enviando mail del presupuesto:', emailErr);
+        emailResult = { sent: false, error: emailErr.message };
       }
     }
 
     return res.json({
       quote: updatedQuote,
+      email: emailResult,
     });
   } catch (err) {
     console.error('Error al actualizar presupuesto:', err);
