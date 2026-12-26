@@ -9,7 +9,7 @@ const sendQuoteEmail = async ({ toEmail, clientName, quote, items, summary }) =>
     .join('\n');
 
   const fromEmail =
-    process.env.RESEND_FROM_EMAIL || 'Mar Presupuestario <onboarding@resend.dev>';
+    process.env.RESEND_FROM_EMAIL || 'Mar Presupuestario <noreplyg@marpresupuestario.com.ar>';
   const replyToEmail = process.env.RESEND_REPLY_TO || undefined;
 
   const payload = {
